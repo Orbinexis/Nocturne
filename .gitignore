@@ -1,0 +1,6 @@
+node_modules
+.idea
+.env
+
+# live-check script output
+scripts/output/
