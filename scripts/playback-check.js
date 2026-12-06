@@ -32,6 +32,9 @@ const baseArg = args.find((a) => a.startsWith('--base='));
 const base = (baseArg ? baseArg.slice('--base='.length) : 'http://127.0.0.1:49581').replace(/\/$/, '');
 const wanted = args.filter((a) => !a.startsWith('--'));
 const providers = wanted.length ? wanted : ['xhamster', 'porntrex'];
+const maxArg = args.find((a) => a.startsWith('--max='));
+// Most XHamster videos have no plain links (premium or download-disabled), so look through many entries.
+const MAX_ENTRIES = maxArg ? Number(maxArg.slice('--max='.length)) || 40 : 40;
 
 const DELAY_MS = 1500;
 const TIMEOUT_MS = 60000;
@@ -86,23 +89,26 @@ async function check(provider, catalogs) {
     return r;
   }
 
-  // 2-3. meta and stream response for the first entry that has streams
+  // 2-3. stream response for the first entry that has streams (one request per entry), then its meta
   let chosen = null;
   const tried = [];
-  for (const entry of metas.slice(0, 12)) {
+  for (const entry of metas.slice(0, MAX_ENTRIES)) {
     await sleep(DELAY_MS);
-    const meta = await getJson(`${base}/meta/movie/${enc(entry.id)}.json`);
     const stream = await getJson(`${base}/stream/movie/${enc(entry.id)}.json`);
     const streams = (stream.body && stream.body.streams) || [];
-    tried.push({ id: mediaLink.redactUrl(entry.id), metaName: !!(meta.body && meta.body.meta && meta.body.meta.name), streams: streams.length });
+    tried.push({ id: mediaLink.redactUrl(entry.id), streams: streams.length });
     if (streams.length) {
       chosen = { entry, streams };
       break;
     }
   }
-  r.steps.extraction = { tried };
+  r.steps.extraction = { tried: tried.length, withStreams: chosen ? 1 : 0 };
+  if (chosen) {
+    const meta = await getJson(`${base}/meta/movie/${enc(chosen.entry.id)}.json`);
+    r.steps.meta = { status: meta.status || null, name: !!(meta.body && meta.body.meta && meta.body.meta.name) };
+  }
   if (!chosen) {
-    r.verdict = 'NO STREAMS IN THE FIRST 12 ENTRIES (premium or download-disabled videos have none)';
+    r.verdict = `NO STREAMS IN THE FIRST ${tried.length} ENTRIES (premium or download-disabled videos have none; try --max=80)`;
     return r;
   }
   const top = chosen.streams[0];
@@ -161,7 +167,7 @@ async function check(provider, catalogs) {
   for (const r of results) {
     console.log(`\n${r.provider}: ${r.verdict}`);
     if (r.steps.catalog) console.log(`  catalog entries: ${r.steps.catalog.entries}`);
-    if (r.steps.extraction) console.log(`  entries tried for streams: ${r.steps.extraction.tried.length}`);
+    if (r.steps.extraction) console.log(`  entries tried for streams: ${r.steps.extraction.tried}`);
     if (r.steps.streamResponse) console.log(`  qualities: ${r.steps.streamResponse.qualities.join(', ')}   proxied: ${r.steps.streamResponse.proxied}`);
     if (r.steps.playerRequests) {
       const p = r.steps.playerRequests;
