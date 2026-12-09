@@ -20,7 +20,7 @@ other networks or clients.
 | Porntrex | Works in Stremio Desktop and Nuvio on Windows. In Nuvio on iPhone the direct links failed, most likely because they are tied to the requesting IP; they now go through the stream proxy (iPhone playback not yet re-verified). |
 | XHamster | Catalogs and metadata load. Before the stream proxy existed, every stream was refused with HTTP 403 in every client tried: the CDN wants a `Referer` from the site and ties the link to an IP. The proxy now sends that one header from the addon. **Playback is not yet verified**; until it is confirmed in each client, treat XHamster as browse-only. |
 | SpankBang, Sxyprn | Registered, but the sites answered with a bot-challenge page on the test network, so they return empty catalogs. Their parsers have not been tested against live pages. Nothing here tries to get past a challenge. |
-| MissAV | Not included: its domain shows a legal seizure notice. |
+| MissAV | "missav.com" domain not working need to be replaced with "missav.ws". |
 
 ## Requirements
 

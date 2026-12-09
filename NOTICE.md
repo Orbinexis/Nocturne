@@ -45,7 +45,6 @@ licences, which are included in their packages under `node_modules/`.
 
 ## Removed on purpose
 
-- **MissAV**: its domain now shows a legal seizure notice, so the provider was not carried over.
 - **SpankBang browser-header replay**: removed; it did not get past the site's bot challenge, and
   impersonating a browser to defeat one is out of scope for this project.
 - **Upstream telemetry** is off unless `WRITE_KEY` is set, and the upstream author's hosted-addon URL
