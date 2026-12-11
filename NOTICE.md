@@ -16,16 +16,17 @@ are the starting point of this repository.
   For the upstream code that text is not available, so it cannot be reproduced here, and nothing in
   this repository claims to grant rights to the upstream code.
 
-What this means in practice: until the upstream author adds a LICENSE file or confirms the terms
-(for example by answering an issue on their repository), treat Nocturne as a **private, personal-use**
-repository. Do not publish or redistribute it. Once the author confirms the licence, add their
-copyright line and permission notice to this file and the point above is settled.
+What this means in practice: the repository is public so the code can be read, but Nocturne is a
+personal project; it is not offered as a hosted addon or listed in any addon catalog. It relies on
+the upstream `package.json` MIT declaration as the only available statement of the author's terms,
+and keeps the attribution above. If the upstream author adds a LICENSE file or states other terms,
+this file will be updated to follow them.
 
 This is a record of the situation, not legal advice.
 
 ## What the Nocturne licence covers
 
-The `LICENSE` file (MIT, copyright 2026 RocinanteX-wing) covers only the original work added in this
+The `LICENSE` file (MIT, copyright 2026 Orbinexis) covers only the original work added in this
 repository. That is:
 
 - the offline test suite (`test/`), including the saved-page fixtures
