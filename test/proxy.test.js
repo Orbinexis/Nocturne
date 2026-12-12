@@ -50,6 +50,7 @@ async function stubbedFetch(url, options) {
   const host = new URL(u).hostname;
 
   if (u.startsWith('https://www.porntrex.com/video/')) return new Response(fixture('porntrex', 'video.html'), { status: 200 });
+  if (u.startsWith(TAG_ONLY_ID)) return new Response(TAG_ONLY_PAGE, { status: 200 });
   if (u.startsWith('https://xhamster.com/videos/')) return new Response(fixture('xhamster', 'video-b.html'), { status: 200 });
 
   if (host === 'www.porntrex.com' && u.includes('/get_file/refused')) return new Response('forbidden', { status: 403 });
@@ -67,6 +68,14 @@ async function stubbedFetch(url, options) {
 
 const PORNTREX_ID = 'https://www.porntrex.com/video/1888347/fixture';
 const XHAMSTER_ID = 'https://xhamster.com/videos/fixture-xhAbCdE';
+// A video without download links: only its <video> tag carries a plain MP4 (link scrubbed: test key,
+// documentation IP).
+const TAG_ONLY_ID = 'https://xhamster.com/videos/tag-only-xhTagOnl';
+const TAG_ONLY_HLS = 'https://video-am.xhmediacdn.com/key=TESTKEY/data=203.0.113.7/000/000/master.m3u8';
+const TAG_ONLY_PAGE = `<html><head><link rel="preload" href="${TAG_ONLY_HLS}" as="fetch"></head><body>`
+  + '<video src="https://video5.xhmediacdn.com/key=TESTKEY,end=1893456000,limit=3/'
+  + 'data=203.0.113.7-dvp/referer=force,.xhcdn.com,.xhamster.com/speed=0/000/000/000/480p.h264.mp4"></video>'
+  + '<script>window.initials={"videoModel":{"title":"Tag only"}};</script></body></html>';
 const enc = encodeURIComponent;
 
 let server;
@@ -127,6 +136,20 @@ test('a signed link verifies for its own payload only and carries the provider n
   assert.equal(verify('nonsense', '%%%'), null);
 });
 
+test('proxyStreamUrls leaves HLS playlists alone, since their segment links are relative to the playlist', () => {
+  const response = {
+    streams: [
+      { url: 'https://cdn.example.com/a/master.m3u8' },
+      { url: 'https://cdn.example.com/a/index.m3u8?token=1' },
+      { url: 'https://cdn.example.com/a/video.mp4' },
+    ],
+  };
+  const out = proxyStreamUrls(response, 'http://127.0.0.1:1', 'xhamster');
+  assert.equal(out.streams[0].url, 'https://cdn.example.com/a/master.m3u8');
+  assert.equal(out.streams[1].url, 'https://cdn.example.com/a/index.m3u8?token=1');
+  assert.ok(out.streams[2].url.startsWith('http://127.0.0.1:1/proxy/'), out.streams[2].url);
+});
+
 test('proxyStreamUrls rewrites https streams only, records the provider, and does nothing without an origin', () => {
   const response = { streams: [{ url: 'https://a.example/v.mp4', name: '720p' }, { url: 'http://b.example/v.mp4' }, { name: 'no url' }] };
   const rewritten = proxyStreamUrls(response, 'http://addon:49581', 'xhamster');
@@ -143,7 +166,15 @@ test('Porntrex and XHamster streams come back as proxy links on the address the 
   for (const id of [PORNTREX_ID, XHAMSTER_ID]) {
     const urls = await streamUrls(base, id);
     assert.ok(urls.length > 0, `no streams for ${id}`);
-    for (const url of urls) assert.ok(url.startsWith(`${base}/proxy/`), url);
+    // HLS playlists are the one exception: they are handed out directly, because their segment links are
+    // relative to the playlist (see proxyStreamUrls in lib/proxy.js). The saved XHamster page preloads one.
+    const isPlaylist = (url) => /\.m3u8(?:$|[?/#])/i.test(url);
+    const files = urls.filter((url) => !isPlaylist(url));
+    assert.ok(files.length > 0, `no video files for ${id}`);
+    for (const url of files) assert.ok(url.startsWith(`${base}/proxy/`), url);
+    const playlists = urls.filter(isPlaylist);
+    assert.equal(playlists.length, id === XHAMSTER_ID ? 1 : 0, `playlists for ${id}`);
+    for (const url of playlists) assert.match(url, /^https:\/\/[\w.-]+\.xhmediacdn\.com\//, url);
   }
 });
 
@@ -184,6 +215,20 @@ test('the XHamster proxy adds the site Referer, forwards Range, and sends no coo
   assert.equal(upstream.referer, XH_REFERER, 'the site Referer was not sent to the CDN');
   assert.equal(upstream.range, 'bytes=2-6', 'Range was not forwarded');
   assert.equal(upstream.cookie, undefined, 'a cookie from the player reached the CDN');
+});
+
+test('a video without download links plays its video-tag MP4 through the proxy, and offers its HLS playlist directly', async () => {
+  const urls = await streamUrls(base, TAG_ONLY_ID);
+  assert.equal(urls.length, 2);
+  assert.ok(urls[0].startsWith(`${base}/proxy/`), urls[0]);
+  assert.equal(urls[1], TAG_ONLY_HLS, 'the playlist must not be rewritten to a proxy link');
+
+  const part = await realFetch(urls[0], { headers: { Range: 'bytes=0-3' } });
+  assert.equal(part.status, 206);
+  assert.equal(Buffer.from(await part.arrayBuffer()).toString(), '0123');
+  const upstream = external.filter((c) => c.url.includes('xhmediacdn.com')).pop();
+  assert.equal(upstream.referer, XH_REFERER, 'the site Referer was not sent to the CDN');
+  assert.equal(upstream.cookie, undefined);
 });
 
 test('the Porntrex proxy sends no Referer at all', async () => {

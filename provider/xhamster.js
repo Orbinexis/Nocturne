@@ -10,6 +10,14 @@ const pathMappings = {
   'Best (Monthly)': '/best/monthly',
 };
 
+// Plain-text scanning of tags (see XhamsterProvider.linksInTags).
+const URL_TOKEN = /https?:\/\/[^\s"'<>\\]+/gi;
+const ATTRIBUTE = /([^\s=<>"'/]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/g;
+const decodeAttribute = (text) => text
+  .replace(/\\\//g, '/')
+  .replace(/&quot;|&#34;/g, '"')
+  .replace(/&amp;/g, '&');
+
 class XhamsterProvider extends Provider {
 
   constructor() {
@@ -134,10 +142,29 @@ class XhamsterProvider extends Provider {
     }
 
     const json = JSON.parse(raw);
-    // May be empty (for example premium videos): the page still gets its metadata and
-    // getStreams reports why there is nothing to play. The encoded player sources are
-    // deliberately not decoded.
-    const mp4Sources = this.extractMp4Sources(json);
+    // The page text without window.initials, whose banner HTML holds other videos' markup.
+    const outside = html.replace(raw, ' ');
+    // The download dropdown lists the plain MP4 links (several qualities). Many videos have none, but
+    // their page still carries one plain MP4 in its <video> tag, which is used instead. The page's HLS
+    // playlist (all qualities, adaptive) is offered in addition. Both may be missing: the page then gets
+    // its metadata and getStreams reports why there is nothing to play. The encoded player sources are
+    // not used.
+    let mp4Sources = this.extractMp4Sources(json);
+    let mp4Origin = 'download dropdown';
+    if (!mp4Sources.length) {
+      const fromVideoTag = this.extractVideoTagMp4(outside);
+      if (fromVideoTag) {
+        mp4Sources = [fromVideoTag];
+        mp4Origin = 'video tag';
+      }
+    }
+    const hlsUrl = this.extractHlsPlaylist(outside);
+    // When nothing is playable: what the page does contain (counts only), so the log shows why.
+    const pageHints = mp4Sources.length || hlsUrl ? undefined : {
+      videoTags: (outside.match(/<video\b/gi) || []).length,
+      sourceTags: (outside.match(/<source\b/gi) || []).length,
+      playlistLinks: (outside.match(/\.m3u8/gi) || []).length,
+    };
 
     const entity = json.videoEntity || {};
     const model = json.videoModel || {};
@@ -154,7 +181,7 @@ class XhamsterProvider extends Provider {
       Provider.TYPE,
       name,
       {
-        extra: { mp4Sources },
+        extra: { mp4Sources, mp4Origin, hlsUrl, pageHints },
         description: model.description || model.title,
         poster: model.thumbURL,
         background: model.thumbURL,
@@ -164,8 +191,8 @@ class XhamsterProvider extends Provider {
   }
 
   // Plain MP4 links from the page's own download dropdown, highest quality first.
-  // xplayerSettings.sources.* only holds hex-encoded values that the site's player script
-  // decodes in the browser (seen in the 2026-11-30 diagnostic), so they are not used here.
+  // xplayerSettings.sources.* holds values encoded for the site's own player script, so they are
+  // not used here.
   extractMp4Sources(json) {
     const dropdown = json && json.downloadDropdownComponent;
     const mp4 = dropdown && dropdown.sources && dropdown.sources.mp4;
@@ -179,15 +206,78 @@ class XhamsterProvider extends Provider {
       .map(({ quality, url }) => ({ quality, url }));
   }
 
+  // URLs found in the attributes of the HTML tags in `text` that match `tagPattern`, in page order. The
+  // page text is scanned, not its DOM: on real pages a DOM query (cheerio) did not find the <video> tag
+  // that this scan finds (server log 2026-12-12; why is not established, a <noscript> block or similar is
+  // likely), and the live inspections of 24 pages were made with this kind of scan.
+  linksInTags(text, tagPattern, keepTag = () => true) {
+    const links = [];
+    for (const tag of String(text || '').matchAll(tagPattern)) {
+      if (!keepTag(tag[0])) {
+        continue;
+      }
+      for (const attribute of tag[0].matchAll(ATTRIBUTE)) {
+        const value = decodeAttribute(attribute[2] ?? attribute[3] ?? attribute[4] ?? '');
+        links.push(...(value.match(URL_TOKEN) || []));
+      }
+    }
+    return links;
+  }
+
+  // The page's own <video> element carries one plain MP4: the whole video at a single quality (checked
+  // 2026-12-12: on pages without download links the file size matches the duration). Only used when
+  // the download dropdown has no links. Takes the page text without window.initials.
+  extractVideoTagMp4(text) {
+    const url = this.linksInTags(text, /<(?:video|source)\b[^>]*>/gi)
+      .find((link) => this.isVideoCdnLink(link, /\.mp4(?:\/|$)/i));
+    if (!url) {
+      return undefined;
+    }
+    const fileName = new URL(url).pathname.split('/').filter(Boolean).pop() || '';
+    const height = /(\d{3,4})p/i.exec(fileName);
+    return { quality: height ? `${height[1]}p` : 'MP4', url };
+  }
+
+  // The HLS master playlist the page preloads in its <head>: all qualities (up to 1080p or 2160p), no
+  // encryption, no Referer needed (checked 2026-12-12). Takes the page text without window.initials.
+  extractHlsPlaylist(text) {
+    return this.linksInTags(text, /<link\b[^>]*>/gi, (tag) => /\brel\s*=\s*["']?preload/i.test(tag))
+      .find((link) => this.isVideoCdnLink(link, /\.m3u8(?:\/|$)/i));
+  }
+
+  // Only https links on the hosts the stream proxy is limited to whose path matches `fileType` count; the
+  // short trailer clips elsewhere on the page (thumb-* hosts) never do.
+  isVideoCdnLink(value, fileType) {
+    let url;
+    try {
+      url = new URL(value);
+    } catch (e) {
+      return false;
+    }
+    const host = url.hostname.toLowerCase();
+    return url.protocol === 'https:'
+      && fileType.test(url.pathname)
+      && !host.startsWith('thumb')
+      && this.streamProxy.hosts.some((h) => host === h || host.endsWith(`.${h}`));
+  }
+
   async getStreams(meta) {
-    const sources = (meta.extra && meta.extra.mp4Sources) || [];
-    if (!sources.length) {
+    const extra = meta.extra || {};
+    const sources = extra.mp4Sources || [];
+    const streams = sources.map(({ quality, url }) => ({ type: Provider.TYPE, url, name: quality }));
+    // The HLS playlist is handed out directly, never through the stream proxy: it needs no Referer, and
+    // the proxy relays one file while a playlist's segment links are relative to its own URL.
+    if (extra.hlsUrl) {
+      streams.push({ type: Provider.TYPE, url: extra.hlsUrl, name: 'HLS (auto)' });
+    }
+    if (!streams.length) {
       console.warn(JSON.stringify({
         level: 'warn',
         stage: 'extract',
         provider: this.getName(),
         id: Provider.redactUrl(meta.id),
-        message: 'no plain MP4 sources on this page (premium or encoded-only video); nothing to play',
+        message: 'no plain MP4 sources on this page (no download links, no video-tag MP4, no HLS playlist); nothing to play',
+        pageHints: extra.pageHints,
       }));
     } else {
       // What the links say about their own access rules (expiry, connection limit, IP binding, Referer
@@ -197,13 +287,13 @@ class XhamsterProvider extends Provider {
         stage: 'extract',
         provider: this.getName(),
         id: Provider.redactUrl(meta.id),
+        origin: sources.length ? (extra.mp4Origin || 'download dropdown') : 'hls only',
         qualities: sources.map((s) => s.quality),
-        rules: describeLink(sources[0].url),
+        hls: Boolean(extra.hlsUrl),
+        rules: sources.length ? describeLink(sources[0].url) : undefined,
       }));
     }
-    return {
-      streams: sources.map(({ quality, url }) => ({ type: Provider.TYPE, url, name: quality })),
-    };
+    return { streams };
   }
 
   // Category/tag names for the meta page. The tag list now lives in videoTagsComponent.tags

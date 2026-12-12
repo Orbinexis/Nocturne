@@ -115,8 +115,13 @@ test('stream request with a URL id returns https stream URLs', async () => {
   assert.equal(res.status, 200);
   const { streams } = await res.json();
   assert.ok(streams.length > 0, 'no streams');
-  for (const s of streams) {
-    // XHamster links go through the addon's stream proxy (lib/proxy.js), so they are on the addon's own address.
+  const playlists = streams.filter((s) => /\.m3u8(?:$|[?/#])/i.test(s.url));
+  // The saved page preloads one HLS playlist; it is handed out directly, because its segment links are
+  // relative to the playlist and a proxy link could not serve them (see lib/proxy.js).
+  assert.equal(playlists.length, 1, 'expected the page\'s HLS playlist');
+  assert.match(playlists[0].url, /^https:\/\//);
+  for (const s of streams.filter((x) => !playlists.includes(x))) {
+    // The MP4 links go through the addon's stream proxy (lib/proxy.js), so they are on the addon's own address.
     assert.match(s.url, /^http:\/\/127\.0\.0\.1:\d+\/proxy\//);
   }
 });
