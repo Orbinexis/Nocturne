@@ -9,16 +9,16 @@ repository ([LICENSE](LICENSE)).
 
 ## Provider status
 
-Verified locally on one home network, with Stremio Desktop and Nuvio (Windows and iPhone). "Works"
-means the catalog loads, a video's page loads and streams appear and start; it is not a promise for
-other networks or clients.
+Verified locally (the PC and the phone on the same network), with Stremio Desktop and Nuvio (Windows and
+iPhone). "Works" means the catalog loads, a video's page loads and streams appear and start; it is not a
+promise for other networks or clients.
 
 | Provider | Status |
 |---|---|
 | Eporner | Works (Stremio Desktop, Nuvio on Windows). |
 | XVideos | Works (Stremio Desktop, Nuvio on Windows). |
-| Porntrex | Works in Stremio Desktop and Nuvio on Windows. In Nuvio on iPhone the direct links failed, most likely because they are tied to the requesting IP; they now go through the stream proxy (iPhone playback not yet re-verified). |
-| XHamster | Catalogs and metadata load. Before the stream proxy existed, every stream was refused with HTTP 403 in every client tried: the CDN wants a `Referer` from the site and ties the link to an IP. The proxy now sends that one header from the addon. **Playback is not yet verified**; until it is confirmed in each client, treat XHamster as browse-only. |
+| Porntrex | Works in Nuvio on iPhone through the stream proxy (checked 2026-12-06 and 2026-12-11). Stremio Desktop and Nuvio on Windows played the direct links before the proxy existed (2026-12-02); they have not been re-checked through it. On the iPhone the direct links failed, most likely because they are tied to the requesting IP. |
+| XHamster | Works in Nuvio on iPhone (checked 2026-12-12); not yet verified in Stremio Desktop or Nuvio on Windows. A video lists its MP4 download links (several qualities), or the one MP4 from the page's video element when it has none; both go through the stream proxy, because the CDN wants a `Referer` from the site and ties the link to an IP. It also lists the page's HLS playlist as `HLS (auto)`, handed out directly (it needs no `Referer`): that is the stream that played on the iPhone, with a quality picker. Of the MP4 streams, only the download-link ones have been played on the iPhone so far (2026-12-06). |
 | SpankBang, Sxyprn | Registered, but the sites answered with a bot-challenge page on the test network, so they return empty catalogs. Their parsers have not been tested against live pages. Nothing here tries to get past a challenge. |
 | MissAV | "missav.com" domain not working need to be replaced with "missav.ws". |
 
@@ -78,8 +78,14 @@ the fixed headers the provider declares (XHamster: `Referer`). No cookies are se
 the player except `Range` is forwarded, only links the addon signed itself are served (not an open proxy),
 and logs show links with every credential-looking path segment masked. An expired link is answered `410`.
 
+HLS playlists are never proxied: the proxy relays one file, but the segment links inside a playlist are
+relative to the playlist's own address, which a proxy link cannot serve. A provider hands a playlist out
+directly instead (XHamster's playlist needs no `Referer`).
+
 Cost: the video passes through the machine running the addon. At home that is fine. On a hosted free tier
-it uses the host's outbound bandwidth, which free plans may limit; set `PROXY_STREAMS=false` there.
+it uses the host's outbound bandwidth, which free plans may limit; set `PROXY_STREAMS=false` there. XHamster's
+MP4 links are then refused (see above); its HLS stream does not depend on the proxy, but it has not been
+tried away from the PC's own network.
 
 ## Endpoints
 
@@ -110,5 +116,5 @@ node scripts/stream-url.js eporner # prints one stream URL to try from another d
   (for example on Render) has not been tried.
 - Providers can change their pages at any time; the saved-page tests catch regressions in the parsers
   but not changes on the sites.
-- Only plain requests are made: no browser impersonation, no CAPTCHA or challenge solving, no
-  forged headers.
+- Only plain requests are made: no browser impersonation, no CAPTCHA or challenge solving, no cookies.
+  The one header the addon adds is XHamster's `Referer`, in the stream proxy.
