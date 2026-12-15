@@ -1,8 +1,9 @@
 'use strict';
 
 // Stream proxy: link signing, the HTTP route (ranges, refusals, allow-lists, expired links), header
-// injection per provider profile, log hygiene, and the wiring that gives Porntrex and XHamster proxy
-// links on the address the client used. Upstream sites are stubbed; requests to 127.0.0.1 use the real
+// injection per provider profile, log hygiene, and the wiring that gives Porntrex proxy links on the
+// address the client used. XHamster offers only a direct HLS playlist, so its proxy profile is exercised
+// with hand-built links. Upstream sites are stubbed; requests to 127.0.0.1 use the real
 // fetch. This proves the addon's behaviour; it does NOT prove the real CDNs accept the requests, which
 // is checked live with scripts/xhamster-diagnose.js and scripts/playback-check.js.
 
@@ -68,8 +69,8 @@ async function stubbedFetch(url, options) {
 
 const PORNTREX_ID = 'https://www.porntrex.com/video/1888347/fixture';
 const XHAMSTER_ID = 'https://xhamster.com/videos/fixture-xhAbCdE';
-// A video without download links: only its <video> tag carries a plain MP4 (link scrubbed: test key,
-// documentation IP).
+// A video page that also carries a plain MP4 in its <video> tag; only its HLS playlist is offered (links
+// scrubbed: test key, documentation IP).
 const TAG_ONLY_ID = 'https://xhamster.com/videos/tag-only-xhTagOnl';
 const TAG_ONLY_HLS = 'https://video-am.xhmediacdn.com/key=TESTKEY/data=203.0.113.7/000/000/master.m3u8';
 const TAG_ONLY_PAGE = `<html><head><link rel="preload" href="${TAG_ONLY_HLS}" as="fetch"></head><body>`
@@ -162,20 +163,16 @@ test('proxyStreamUrls rewrites https streams only, records the provider, and doe
   assert.equal(proxyStreamUrls(response, undefined, 'xhamster'), response);
 });
 
-test('Porntrex and XHamster streams come back as proxy links on the address the client used', async () => {
-  for (const id of [PORNTREX_ID, XHAMSTER_ID]) {
-    const urls = await streamUrls(base, id);
-    assert.ok(urls.length > 0, `no streams for ${id}`);
-    // HLS playlists are the one exception: they are handed out directly, because their segment links are
-    // relative to the playlist (see proxyStreamUrls in lib/proxy.js). The saved XHamster page preloads one.
-    const isPlaylist = (url) => /\.m3u8(?:$|[?/#])/i.test(url);
-    const files = urls.filter((url) => !isPlaylist(url));
-    assert.ok(files.length > 0, `no video files for ${id}`);
-    for (const url of files) assert.ok(url.startsWith(`${base}/proxy/`), url);
-    const playlists = urls.filter(isPlaylist);
-    assert.equal(playlists.length, id === XHAMSTER_ID ? 1 : 0, `playlists for ${id}`);
-    for (const url of playlists) assert.match(url, /^https:\/\/[\w.-]+\.xhmediacdn\.com\//, url);
-  }
+test('Porntrex streams come back as proxy links on the address the client used; XHamster offers only its direct HLS playlist', async () => {
+  const porntrex = await streamUrls(base, PORNTREX_ID);
+  assert.ok(porntrex.length > 0, 'no Porntrex streams');
+  for (const url of porntrex) assert.ok(url.startsWith(`${base}/proxy/`), url);
+
+  // XHamster hands out the page's HLS playlist only, never through the proxy: it needs no Referer, and a
+  // playlist's segment links are relative to its own address (see proxyStreamUrls in lib/proxy.js).
+  const xhamster = await streamUrls(base, XHAMSTER_ID);
+  assert.equal(xhamster.length, 1);
+  assert.match(xhamster[0], /^https:\/\/[\w.-]+\.xhmediacdn\.com\/.+\.m3u8$/, xhamster[0]);
 });
 
 test('only Porntrex and XHamster declare a stream proxy profile, and the profiles are what was diagnosed', () => {
@@ -203,8 +200,10 @@ test('PROXY_STREAMS=false hands out the direct links', async () => {
   }
 });
 
-test('the XHamster proxy adds the site Referer, forwards Range, and sends no cookies', async () => {
-  const [url] = await streamUrls(base, XHAMSTER_ID);
+// No XHamster stream goes through the proxy any more, but the proxy keeps its XHamster profile: it relays
+// such a link with the site Referer. Tested here with a hand-built link.
+test("the proxy's XHamster profile adds the site Referer, forwards Range, and sends no cookies", async () => {
+  const url = proxyUrl(base, CDN({ end: FAR_FUTURE, tail: 'a.mp4' }), 'xhamster');
 
   const part = await realFetch(url, { headers: { Range: 'bytes=2-6', Cookie: 'session=SHOULD-NOT-LEAK', Referer: 'https://client.example/' } });
   assert.equal(part.status, 206);
@@ -217,18 +216,15 @@ test('the XHamster proxy adds the site Referer, forwards Range, and sends no coo
   assert.equal(upstream.cookie, undefined, 'a cookie from the player reached the CDN');
 });
 
-test('a video without download links plays its video-tag MP4 through the proxy, and offers its HLS playlist directly', async () => {
+test('a video page with MP4 links of every kind still offers only its HLS playlist, directly', async () => {
+  const before = external.length;
   const urls = await streamUrls(base, TAG_ONLY_ID);
-  assert.equal(urls.length, 2);
-  assert.ok(urls[0].startsWith(`${base}/proxy/`), urls[0]);
-  assert.equal(urls[1], TAG_ONLY_HLS, 'the playlist must not be rewritten to a proxy link');
-
-  const part = await realFetch(urls[0], { headers: { Range: 'bytes=0-3' } });
-  assert.equal(part.status, 206);
-  assert.equal(Buffer.from(await part.arrayBuffer()).toString(), '0123');
-  const upstream = external.filter((c) => c.url.includes('xhmediacdn.com')).pop();
-  assert.equal(upstream.referer, XH_REFERER, 'the site Referer was not sent to the CDN');
-  assert.equal(upstream.cookie, undefined);
+  assert.deepEqual(urls, [TAG_ONLY_HLS], 'the playlist must be the only stream, and not a proxy link');
+  assert.equal(
+    external.slice(before).filter((c) => c.url.includes('xhmediacdn.com')).length,
+    0,
+    'the addon itself requested something from the CDN'
+  );
 });
 
 test('the Porntrex proxy sends no Referer at all', async () => {
@@ -249,8 +245,8 @@ test('getStreams logs the extraction stage without any signature, IP or URL', as
   const { lines } = await capturingLogs(() => streamUrls(base, XHAMSTER_ID));
   const stage = lines.find((l) => l.includes('"stage":"extract"'));
   assert.ok(stage, 'no extraction-stage log line');
-  assert.ok(/"qualities":\[/.test(stage) && /"rules":\{/.test(stage));
-  for (const line of lines) assert.ok(!/key=|data=|\.mp4/.test(line), `credential-looking text in a log line: ${line}`);
+  assert.ok(/"hls":true/.test(stage), stage);
+  for (const line of lines) assert.ok(!/key=|data=|\.mp4|\.m3u8/.test(line), `credential-looking text in a log line: ${line}`);
 });
 
 test('an expired link is answered 410, with a stage log that holds no secret', async () => {

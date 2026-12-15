@@ -114,16 +114,12 @@ test('stream request with a URL id returns https stream URLs', async () => {
   const res = await get(`/stream/movie/${encodeURIComponent(id)}.json`);
   assert.equal(res.status, 200);
   const { streams } = await res.json();
-  assert.ok(streams.length > 0, 'no streams');
-  const playlists = streams.filter((s) => /\.m3u8(?:$|[?/#])/i.test(s.url));
-  // The saved page preloads one HLS playlist; it is handed out directly, because its segment links are
-  // relative to the playlist and a proxy link could not serve them (see lib/proxy.js).
-  assert.equal(playlists.length, 1, 'expected the page\'s HLS playlist');
-  assert.match(playlists[0].url, /^https:\/\//);
-  for (const s of streams.filter((x) => !playlists.includes(x))) {
-    // The MP4 links go through the addon's stream proxy (lib/proxy.js), so they are on the addon's own address.
-    assert.match(s.url, /^http:\/\/127\.0\.0\.1:\d+\/proxy\//);
-  }
+  // XHamster offers only the page's HLS playlist (since 2026-12-13), handed out directly: it needs no
+  // Referer, and a playlist's segment links are relative to its own address, so it never goes through the
+  // stream proxy (see lib/proxy.js).
+  assert.equal(streams.length, 1, 'expected the HLS playlist only');
+  assert.equal(streams[0].name, 'HLS (auto)');
+  assert.match(streams[0].url, /^https:\/\/[\w.-]+\.xhmediacdn\.com\/.+\.m3u8$/);
 });
 
 test('ids that no provider claims get an empty answer and cause no outgoing request', async () => {
