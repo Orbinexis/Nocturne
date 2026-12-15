@@ -18,7 +18,7 @@ promise for other networks or clients.
 | Eporner | Works (Stremio Desktop, Nuvio on Windows). |
 | XVideos | Works (Stremio Desktop, Nuvio on Windows). |
 | Porntrex | Works in Nuvio on iPhone through the stream proxy (checked 2026-12-06 and 2026-12-11). Stremio Desktop and Nuvio on Windows played the direct links before the proxy existed (2026-12-02); they have not been re-checked through it. On the iPhone the direct links failed, most likely because they are tied to the requesting IP. |
-| XHamster | Works in Nuvio on iPhone (checked 2026-12-12); not yet verified in Stremio Desktop or Nuvio on Windows. A video lists its MP4 download links (several qualities), or the one MP4 from the page's video element when it has none; both go through the stream proxy, because the CDN wants a `Referer` from the site and ties the link to an IP. It also lists the page's HLS playlist as `HLS (auto)`, handed out directly (it needs no `Referer`): that is the stream that played on the iPhone, with a quality picker. Of the MP4 streams, only the download-link ones have been played on the iPhone so far (2026-12-06). |
+| XHamster | Works in Stremio Desktop, Nuvio on Windows and Nuvio on iPhone (checked December 2026). Each video offers one stream, `HLS (auto)`: the page's HLS playlist (adaptive, with a quality picker in Nuvio), handed out directly. A video whose page has no playlist has no streams. XHamster's MP4 download links are not offered: they needed the stream proxy and a `Referer` from the site. |
 | SpankBang, Sxyprn | Registered, but the sites answered with a bot-challenge page on the test network, so they return empty catalogs. Their parsers have not been tested against live pages. Nothing here tries to get past a challenge. |
 | MissAV | "missav.com" domain not working need to be replaced with "missav.ws". |
 
@@ -48,7 +48,7 @@ Set in `.env` or the environment (see `.env.example`):
 | `PORT` | `49581` | Port to listen on. Hosting platforms set this themselves. |
 | `HOST` | `0.0.0.0` | Interface. Use `127.0.0.1` to accept connections from this computer only. |
 | `ACCESS_TOKEN` | unset | Private access, see below. |
-| `PROXY_STREAMS` | `true` | Serve Porntrex and XHamster video through the addon, see "Stream proxy". `false` hands out the sites' direct links. |
+| `PROXY_STREAMS` | `true` | Serve Porntrex video through the addon, see "Stream proxy". `false` hands out the site's direct links. |
 | `HOST_NAME` | unset | The addon's own full manifest URL; only used for genre links in Eporner metadata (none are shown without it). |
 | `LOG_ENABLED`, `LOG_LEVEL` | `false`, `info` | Structured pino logging. Errors and warnings always reach the console. |
 | `WRITE_KEY` | unset | Leave unset: analytics (client IP and request details) is off unless this is set. |
@@ -68,24 +68,25 @@ your account), so treat it like a password. To rotate it, change the variable an
 
 ### Stream proxy
 
-Some sites' video links cannot simply be handed to the player: XHamster's CDN answers HTTP 403 without a
-`Referer` from the site (the rule is written into the link: `referer=force,...`) and ties the link to the IP
-that asked for it, and Porntrex's links failed on an iPhone while playing on the PC that fetched them. A
-player is not guaranteed to send custom headers: Stremio's `behaviorHints.proxyHeaders` is part of its
-protocol, but support in other players such as Nuvio is unverified. So for these providers the addon
-returns a link on its own address and relays the video itself (`lib/proxy.js`), from its own IP, adding only
-the fixed headers the provider declares (XHamster: `Referer`). No cookies are sent or stored, nothing from
-the player except `Range` is forwarded, only links the addon signed itself are served (not an open proxy),
-and logs show links with every credential-looking path segment masked. An expired link is answered `410`.
+Some sites' video links cannot simply be handed to the player: Porntrex's links failed on an iPhone while
+playing on the PC that fetched them (most likely they are tied to the IP that asked for them). A player is
+not guaranteed to send custom headers: Stremio's `behaviorHints.proxyHeaders` is part of its protocol, but
+support in other players such as Nuvio is unverified. So for such a provider the addon returns a link on its
+own address and relays the video itself (`lib/proxy.js`), from its own IP, adding only the fixed headers the
+provider declares (none for Porntrex). No cookies are sent or stored, nothing from the player except `Range`
+is forwarded, only links the addon signed itself are served (not an open proxy), and logs show links with
+every credential-looking path segment masked. An expired link is answered `410`. The proxy also keeps an
+XHamster profile (it would add that site's `Referer`); no XHamster stream uses it any more.
 
 HLS playlists are never proxied: the proxy relays one file, but the segment links inside a playlist are
 relative to the playlist's own address, which a proxy link cannot serve. A provider hands a playlist out
-directly instead (XHamster's playlist needs no `Referer`).
+directly instead. XHamster does this: its playlist needs no `Referer`, and it is the only stream XHamster
+offers.
 
 Cost: the video passes through the machine running the addon. At home that is fine. On a hosted free tier
-it uses the host's outbound bandwidth, which free plans may limit; set `PROXY_STREAMS=false` there. XHamster's
-MP4 links are then refused (see above); its HLS stream does not depend on the proxy, but it has not been
-tried away from the PC's own network.
+it uses the host's outbound bandwidth, which free plans may limit; set `PROXY_STREAMS=false` there (Porntrex's
+direct links may then fail on other devices, see above). XHamster's HLS stream does not depend on the proxy,
+but it has not been tried away from the PC's own network.
 
 ## Endpoints
 
@@ -116,5 +117,5 @@ node scripts/stream-url.js eporner # prints one stream URL to try from another d
   (for example on Render) has not been tried.
 - Providers can change their pages at any time; the saved-page tests catch regressions in the parsers
   but not changes on the sites.
-- Only plain requests are made: no browser impersonation, no CAPTCHA or challenge solving, no cookies.
-  The one header the addon adds is XHamster's `Referer`, in the stream proxy.
+- Only plain requests are made: no browser impersonation, no CAPTCHA or challenge solving, no cookies, no
+  added headers.
