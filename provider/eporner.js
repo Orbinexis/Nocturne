@@ -136,7 +136,13 @@ class EpornerProvider extends Provider {
         genres: links.map((link) => link.name),
         genre: links.map((link) => link.name),
         links,
-        extra: { hash, videoId },
+        extra: {
+          hash,
+          videoId,
+          // Videos removed for a copyright claim keep a normal-looking page (title, description) without
+          // the player, and the page says so (seen 2026-12-13). Only used to word the log message.
+          deleted: typeof hash !== 'string' && /(?:been|was) (?:deleted|removed)|removed due to/i.test(html),
+        },
       }
     );
   }
@@ -157,7 +163,21 @@ class EpornerProvider extends Provider {
   }
 
   getStreams(meta) {
-    const { hash, videoId } = meta.extra;
+    const { hash, videoId, deleted } = meta.extra;
+    // Without the player hash the stream request cannot be built (hash() would throw on it). That is the
+    // case for videos removed from the site: say so once and return no streams.
+    if (typeof hash !== 'string' || !hash) {
+      console.warn(JSON.stringify({
+        level: 'warn',
+        stage: 'extract',
+        provider: this.getName(),
+        id: Provider.redactUrl(meta.id),
+        message: deleted
+          ? 'the video has been deleted on the site (removed for a copyright claim); nothing to play'
+          : 'no EP.video.player.hash in the video page (layout change, or a different page was served); nothing to play',
+      }));
+      return Promise.resolve({ streams: [] });
+    }
     const getVideoId = (id) => {
       const i = id.indexOf('video-') + 6;
       const j = id.indexOf('/', i);
