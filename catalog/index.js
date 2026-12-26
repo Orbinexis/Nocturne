@@ -1,6 +1,3 @@
-// MissAV is intentionally not registered: its domain (missav.com) now serves a legal seizure
-// notice instead of the site (checked 2026-11-29). catalog/missav.json and provider/missav.js
-// are kept so the decision can be revisited; see the Phase Two report.
 const shuffle = require('fisher-yates');
 const porntrexCatalogs = require('./porntrex');
 const { spankbangCatalogs } = require('./spankbang');
